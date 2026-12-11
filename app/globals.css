@@ -475,6 +475,13 @@ footer{border-top:0;align-items:center}footer .wordmark img{width:62px;height:62
 .cms-add-block{display:flex;gap:9px;flex-wrap:wrap;margin:12px 0}
 .cms-add-block .button{min-height:39px;padding:10px 14px}
 .cms-preview{border:1px solid #e0dfd9;background:#fff;border-radius:12px;padding:30px 34px;min-height:240px}
+.cms-toolbar .cms-upload-button{display:inline-flex;align-items:center;gap:6px;padding-inline:10px;width:auto}
+.cms-image-fields{display:grid;gap:12px}
+.cms-image-fields img{display:block;max-width:100%;max-height:220px;object-fit:contain;justify-self:start}
+.cms-image-fields label{display:grid;gap:6px}
+.cms-image-fields input{width:100%;padding:8px 10px;border:1px solid #e0dfd9;border-radius:8px}
+.editable-page-image{margin:0 0 20px}
+.editable-page-image img{display:block;max-width:100%;height:auto}
 .cms-preview .editable-public-copy h1{font-size:2.5rem;margin-bottom:27px}
 .cms-editor-footer{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:18px 28px;border-top:1px solid #e1e0da;background:#fff}
 .cms-editor-footer .button{min-height:43px}
