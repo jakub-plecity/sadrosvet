@@ -1,10 +1,11 @@
 import type {Metadata} from "next";
+import {CheckoutRecovery} from "@/components/checkout-recovery";
 import Link from "next/link";
 export const metadata:Metadata={title:"Děkujeme za objednávku · Stav platby · SádroSvět",robots:{index:false,follow:false}};
 export default function PaymentResult(){
  return <main style={{maxWidth:680,margin:"5rem auto",padding:"2rem 1.5rem",textAlign:"center"}}>
   <div style={{fontSize:34,marginBottom:"1rem"}} aria-hidden="true">♡</div>
-  <h1>Děkujeme za objednávku!</h1>
+  <h1>Děkujeme za objednávku!</h1><CheckoutRecovery/>
   <p style={{fontSize:"1.15rem",lineHeight:1.7}}>Byli jste přesměrováni zpět z platební brány Comgate. Výsledek platby nyní bezpečně ověřujeme.</p>
   <div style={{margin:"1.5rem 0",padding:"1.25rem",border:"1px solid #ddd",borderRadius:12,textAlign:"left"}}>
    <h2 style={{fontSize:"1.15rem",marginTop:0}}>Co bude následovat?</h2>

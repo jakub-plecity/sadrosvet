@@ -1,4 +1,6 @@
 "use client";
+import {CheckoutRecovery,recoverOrder} from "./checkout-recovery";
+import {attemptKey,orderIdForToken} from "@/lib/checkout-attempt";
 import {PacketaPicker} from "@/components/packeta-picker";
 import {useEffect,useRef,useState} from "react";
 import {Minus,Plus,ShoppingBag,Package,Trash2} from "lucide-react";
@@ -16,14 +18,14 @@ export function CartCheckout({open,onOpenChange,products,cart,quantity,clear,bus
  const [billing,setBilling]=useState({street:"",house:"",city:"",zip:""}),[company,setCompany]=useState({name:"",ico:"",dic:""}),[business,setBusiness]=useState(false),[note,setNote]=useState("");
  const [accepted,setAccepted]=useState(false),[receipt,setReceipt]=useState<{id:string;totalMinor:number;real:boolean;orderNumber?:string}|null>(null);
  const [realCheckout,setRealCheckout]=useState(false); const [comgateEnabled,setComgateEnabled]=useState(false); const [payment,setPayment]=useState<"cod"|"cash"|"comgate">("cod");
- const idRef=useRef("");const frame=useRef<HTMLIFrameElement>(null);const heading=useRef<HTMLHeadingElement>(null);
+ const submitting=useRef(false);const [recoveryVersion,setRecoveryVersion]=useState(0);const frame=useRef<HTMLIFrameElement>(null);const heading=useRef<HTMLHeadingElement>(null);
  const cartItems=products.filter(p=>cart[p.id]),count=Object.values(cart).reduce((a,b)=>a+b,0);
  const subtotal=cartItems.reduce((sum,p)=>sum+p.priceMinor*cart[p.id],0),shippingMinor=deliveryPrice(service,subtotal),codMinor=payment==="cod"?shippingServices.find(s=>s.id===service)!.codMinor:0;
  const total=shippingMinor===null?null:subtotal+shippingMinor+codMinor;
  const selected=shippingServices.find(s=>s.id===service)!;
  const isPickup=service==="personal-pickup";
  const signature=JSON.stringify({cart,service,point,contact,address,billing,note,business,company,payment});
- useEffect(()=>{idRef.current="";setAccepted(false);if(count>0)setReceipt(null);},[signature,count]);
+ useEffect(()=>{setAccepted(false);if(count>0)setReceipt(null);},[signature,count]);
  useEffect(()=>{if(count===0){setStep(0);setPoint(null);setMessage("");}},[count]);
  useEffect(()=>{if(open)heading.current?.focus();},[open,step]);
  useEffect(()=>{if(!open)return;let alive=true;fetch("/api/checkout",{cache:"no-store"}).then(r=>r.json()).then(data=>{if(alive){setRealCheckout(data.enabled===true);setComgateEnabled(data.comgateEnabled===true);if(data.enabled===true&&shippingServices.find(x=>x.id===service)?.demoRate)changeService("balikovna-point");}}).catch(()=>{if(alive)setRealCheckout(false);});return()=>{alive=false};},[open]);
@@ -48,23 +50,32 @@ export function CartCheckout({open,onOpenChange,products,cart,quantity,clear,bus
  }
  function next(){const error=validate(step);setMessage(error);if(!error)setStep(s=>Math.min(4,s+1));}
  async function finish(){
+  if(submitting.current)return;
   for(let i=0;i<4;i++){const error=validate(i);if(error){setStep(i);setMessage(error);return;}}
   if(!realCheckout){setMessage("Příjem objednávek je nyní pozastaven. Zkuste to později nebo nás kontaktujte.");return;}
   if(!accepted){setMessage("Potvrďte obchodní podmínky.");return;}
-  setBusy(true);setMessage("");
+  submitting.current=true;setBusy(true);setMessage("");
   try{
-   const id=idRef.current||crypto.randomUUID();idRef.current=id;
+   let token=sessionStorage.getItem(attemptKey);
+   if(token&&await recoverOrder(token)){
+    setRecoveryVersion(v=>v+1);setMessage("Tato objednávka již byla přijata. Podrobnosti najdete nahoře.");return;
+   }
+   token=token??crypto.randomUUID();sessionStorage.setItem(attemptKey,token);
+   const id=await orderIdForToken(token);
    const payload={id,delivery:{service,payment:payment==="comgate"?"comgate" as const:isPickup?"cash" as const:"cod" as const,point},items:cartItems.map(p=>({id:p.id,quantity:cart[p.id]})),expectedTotalMinor:total};
    const realPayload={...payload,contact,shippingAddress:service.endsWith("-address")?address:null,billingAddress:billing,company:business?company:null,note};
-   const response=await fetch("/api/checkout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(realPayload)});
+   const send=(confirm=false)=>fetch("/api/checkout",{method:"POST",headers:{"Content-Type":"application/json","x-confirm-similar":String(confirm)},body:JSON.stringify(realPayload)});
+   let response=await send();
+   if(response.status===409){const warning=await response.clone().json();if(warning.similar&&window.confirm(warning.error))response=await send(true); }
    const data=await response.json() as {id:string;totalMinor:number;orderNumber?:string;error?:string;paymentRedirect?:string};
    if(!response.ok)throw new Error(data.error||("Objednávku se nepodařilo bezpečně potvrdit."));
    if(payment==="comgate"){if(!data.paymentRedirect)throw new Error("Chybí bezpečný platební odkaz."); const u=new URL(data.paymentRedirect);if(u.protocol!=="https:"||!u.hostname.endsWith(".comgate.cz"))throw new Error("Neplatný platební odkaz.");window.location.assign(u.toString());return;}
    clear();setContact({name:"",email:"",phone:""});setAddress({street:"",house:"",city:"",zip:""});setBilling({street:"",house:"",city:"",zip:""});setCompany({name:"",ico:"",dic:""});setBusiness(false);setNote("");setReceipt({id:data.id,totalMinor:data.totalMinor,real:true,orderNumber:data.orderNumber});
-  }catch(error){setMessage(error instanceof Error?error.message:("Objednávku nelze potvrdit."));}finally{setBusy(false);}
+  }catch(error){setMessage(error instanceof Error?error.message:("Objednávku nelze potvrdit."));}finally{submitting.current=false;setBusy(false);setRecoveryVersion(v=>v+1);}
  }
  return <Sheet modal={service!=="packeta-point"} open={open} onOpenChange={value=>{if(!busy)onOpenChange(value);}}><SheetContent className="cart-sheet checkout-sheet" onInteractOutside={e=>{if(service==="packeta-point"&&document.querySelector('iframe[src*="widget.packeta.com"]'))e.preventDefault();}}><SheetTitle>Váš košík <span className="muted">({count})</span></SheetTitle><SheetDescription>{realCheckout?"Vyberte dopravu a způsob platby a před odesláním zkontrolujte objednávku.":"Prohlížení košíku. Příjem objednávek je nyní pozastaven."}</SheetDescription><div className="cart-body">
- {receipt?<div className="receipt" role="status"><Package size={38}/><h3>{"Objednávka přijata"}</h3><p>{"Děkujeme. Objednávku jsme přijali. Potvrzení přijde e-mailem."}</p><code>{receipt.orderNumber??receipt.id.slice(0,8).toUpperCase()}</code><strong>{money(receipt.totalMinor)}</strong><button className="button blue" onClick={()=>{setReceipt(null);setStep(0);setPoint(null);onOpenChange(false);}}>Zpět do katalogu</button></div>:count===0?<div className="notice"><ShoppingBag size={36}/><p>Váš košík zatím čeká na svůj první tvar.</p><button className="button blue" onClick={()=>{setStep(0);onOpenChange(false);}}>Vybrat dekoraci</button></div>:<>
+ {open&&<CheckoutRecovery version={recoveryVersion} onNew={()=>{clear();setReceipt(null);setStep(0);setMessage("");onOpenChange(false);}}/>}
+  {receipt?<div className="receipt" role="status"><Package size={38}/><h3>{"Objednávka přijata"}</h3><p>{"Děkujeme. Objednávku jsme přijali. Potvrzení přijde e-mailem."}</p><code>{receipt.orderNumber??receipt.id.slice(0,8).toUpperCase()}</code><strong>{money(receipt.totalMinor)}</strong><button className="button blue" onClick={()=>{setReceipt(null);setStep(0);setPoint(null);onOpenChange(false);}}>Zpět do katalogu</button></div>:count===0?<div className="notice"><ShoppingBag size={36}/><p>Váš košík zatím čeká na svůj první tvar.</p><button className="button blue" onClick={()=>{setStep(0);onOpenChange(false);}}>Vybrat dekoraci</button></div>:<>
  <ol className="checkout-steps" aria-label="Průběh objednávky">{steps.map((label,i)=><li key={label} aria-current={step===i?"step":undefined}><button disabled={busy||i>step} onClick={()=>{setStep(i);setMessage("");}}><span>{i+1}</span>{label}</button></li>)}</ol>
  <h2 className="checkout-heading" ref={heading} tabIndex={-1}>{steps[step]}</h2>
  <form onSubmit={e=>{e.preventDefault();if(step<4)next();else void finish();}}>

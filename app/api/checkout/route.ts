@@ -1,5 +1,5 @@
 import {realOrderInput} from "@/lib/order-input";
-import {createRealOrder,OrderConflict,OrderUnavailable} from "@/lib/order-transactions";
+import {createRealOrder,SimilarOrder,OrderConflict,OrderUnavailable} from "@/lib/order-transactions";
 import {z} from "zod";
 import {beginComgatePayment} from "@/lib/comgate-order";
 import {onlinePaymentsEnabled} from "@/lib/payment-availability";
@@ -27,7 +27,7 @@ export async function POST(request:Request){
   // Reject unsupported Comgate amounts BEFORE an order is persisted or stock reserved.
   if(input.delivery.payment==="comgate"&&input.expectedTotalMinor<1000)
    return Response.json({error:"Minimální částka online platby je 10 Kč. Objednávka nebyla vytvořena."},{status:400});
-  const created=await createRealOrder(input,hash);
+  const created=await createRealOrder(input,hash,request.headers.get("x-confirm-similar")==="true");
   if(input.delivery.payment==="comgate"){
    // The same order UUID and request hash make checkout retries idempotent.
    // A failed or ambiguous API creation deliberately leaves the order for manual review;
@@ -38,6 +38,7 @@ export async function POST(request:Request){
   return Response.json({...created,real:true},{status:created.duplicate?200:201,headers:{"Cache-Control":"no-store"}});
  }catch(e){
   if(e instanceof z.ZodError||e instanceof SyntaxError)return Response.json({error:"Zkontrolujte údaje objednávky."},{status:400});
+  if(e instanceof SimilarOrder)return Response.json({error:e.message,similar:true},{status:409});
   if(e instanceof OrderConflict)return Response.json({error:e.message},{status:409});
   if(e instanceof OrderUnavailable)return Response.json({error:e.message},{status:409});
   console.error("Checkout failed",e);

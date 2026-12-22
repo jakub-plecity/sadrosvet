@@ -42,6 +42,8 @@ const output = await build({
     export * as packetaReview from './app/api/admin/real-orders/[id]/packeta-review/route';
     export {default as runPacketaWorker} from './netlify/functions/packeta-worker.mjs';
     export * as realCheckout from './app/api/checkout/route';
+    export * as resume from './app/api/checkout/resume/route';
+    export {orderIdForToken} from './lib/checkout-attempt';
     export * as realAdminList from './app/api/admin/real-orders/route';
     export * as realAdminStatus from './app/api/admin/real-orders/[id]/route';
     export * as packetaShipment from './app/api/admin/real-orders/[id]/shipment/route';
@@ -369,4 +371,54 @@ test('Packeta packing adds 1 kg to each parcel and sends invalid or indivisible 
  assert.deepEqual(planPacketaParcels([item]).parcels.map(p=>p.weightGrams),[13500,13500,13500]);
  assert.equal(planPacketaParcels([{...item,weight_grams:14001}]).reason,'oversize-item');
  assert.equal(planPacketaParcels([{...item,weight_grams:productWeightGrams('100')}]).reason,'missing-weight');
+});
+
+test('checkout warns about a new ID with the same recent basket and accepts an intentional repeat',async()=>{
+ const token=randomUUID(),id=await app.orderIdForToken(token),product=randomUUID();
+ await postgres.query("INSERT INTO products(id,name,description,category,price_minor,stock,image,images,status,sample,revision,updated_at) VALUES ($1,'Test','Test','Dekorace',15000,3,'/collection.png','[]','active',0,1,NOW())",[product]);
+ const payload={id,contact:{name:'Test Zákazník',email:'repeat@example.com',phone:'777123456'},shippingAddress:null,billingAddress:{street:'Testová',house:'1',city:'Chrudim',zip:'53701'},company:null,note:'',items:[{id:product,quantity:1}],delivery:{service:'personal-pickup',payment:'cash',point:null},expectedTotalMinor:15000};
+ process.env.ENABLE_REAL_CHECKOUT='true';
+ try{
+  const send=(extra={})=>app.realCheckout.POST(request('/api/checkout',payload,extra));
+  assert.equal((await send()).status,201);
+  assert.equal((await send()).status,200);
+  const resumed=await app.resume.POST(request('/api/checkout/resume',token));
+  assert.equal((await resumed.json()).status,'pending');
+  assert.equal(await (await app.resume.POST(request('/api/checkout/resume',id))).json(),null);
+  payload.id=randomUUID();
+  const warning=await send();
+  assert.equal(warning.status,409);
+  assert.equal((await warning.json()).similar,true);
+  assert.equal((await send({'x-confirm-similar':'true'})).status,201);
+  assert.equal((await send()).status,200);
+  assert.equal((await postgres.query('SELECT stock FROM products WHERE id=$1',[product])).rows[0].stock,1);
+ }finally{delete process.env.ENABLE_REAL_CHECKOUT;}
+});
+
+test('admin verifies and cancels pending Comgate payment once, then tolerates duplicate callback',async()=>{
+ const id=randomUUID(),transId='STORNO-TEST';
+ const {rows:[order]}=await postgres.query("INSERT INTO customer_orders(id,payment_method,service,customer_name,customer_email,customer_phone,subtotal_minor,shipping_minor,cod_minor,total_minor) VALUES($1,'comgate','personal-pickup','Test','storno@example.test','777123456',15000,0,0,15000) RETURNING order_number",[id]);
+ await postgres.query("INSERT INTO comgate_payments(id,order_id,trans_id,state,amount_minor,ref_id,test) VALUES($1,$2,$3,'pending',15000,$4,false)",[randomUUID(),id,transId,String(order.order_number)]);
+ await signedIn();
+ const original=globalThis.fetch;
+ const env={COMGATE_MERCHANT:'test-merchant',COMGATE_SECRET:'test-only'};
+ const previous=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
+ Object.assign(process.env,env);
+ let cancelCount=0;
+ globalThis.fetch=async url=>{
+  if(String(url).endsWith('/cancel')){cancelCount++;return new Response('code=0');}
+  assert.equal(url,'https://payments.comgate.cz/v1.0/status');
+  return new Response(new URLSearchParams({code:'0',merchant:env.COMGATE_MERCHANT,price:'15000',test:'false',transId,status:cancelCount?'CANCELLED':'PENDING',refId:String(order.order_number),curr:'CZK'}));
+ };
+ try{
+  const patch=verifyOnly=>app.realAdminStatus.PATCH(request('/api/admin/real-orders/'+id,{status:'cancelled',verifyOnly}),{params:Promise.resolve({id})});
+  assert.equal((await (await patch(true)).json()).status,'pending');
+  assert.equal(cancelCount,0);
+  assert.equal((await (await patch(false)).json()).status,'cancelled');
+  assert.equal((await (await patch(false)).json()).status,'cancelled');
+  const notify=await app.comgateNotify.POST(new Request(origin+'/api/comgate/notify',{method:'POST',body:new URLSearchParams({transId,merchant:env.COMGATE_MERCHANT,status:'CANCELLED'})}));
+  assert.equal(notify.status,200);
+  assert.equal(cancelCount,1);
+  assert.equal((await postgres.query("SELECT COUNT(*)::int AS n FROM order_email_outbox WHERE order_id=$1 AND event_type='cancelled'",[id])).rows[0].n,1);
+ }finally{globalThis.fetch=original;for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}}
 });

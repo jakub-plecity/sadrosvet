@@ -85,7 +85,7 @@ export function RealOrdersTable(){
     <td><strong>{money(o.total_minor)}</strong></td>
     <td>{paymentMethodLabel(o.payment_method)}<small>{paymentStatusLabel(o.payment_status)}</small></td>
     <td><CarrierTracking order={o}/></td>
-    <td><OrderStatus key={o.id+":"+o.status} id={o.id} status={o.status as OrderState} onUpdated={status=>setOrders(current=>current.map(item=>item.id===o.id?{...item,status}:item))}/></td>
+    <td><OrderStatus paymentMethod={o.payment_method} paymentStatus={o.payment_status} key={o.id+":"+o.status} id={o.id} status={o.status as OrderState} onUpdated={(status,payment)=>setOrders(current=>current.map(item=>item.id===o.id?{...item,status,payment_status:payment??item.payment_status}:item))}/></td>
    </tr>)}</tbody>
   </table>{!filtered.length&&<p className="admin-orders-empty">{query?"Žádné objednávky neodpovídají hledání.":"Žádné skutečné objednávky."}</p>}</div>}
   <OrderDetailDialog id={selected} onClose={()=>setSelected(null)} onStatusChanged={()=>void refresh(true)}/>

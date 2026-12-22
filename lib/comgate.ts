@@ -11,7 +11,7 @@ function credentials(){
  if(!merchant||!secret)throw new Error("Comgate není nakonfigurována.");
  return {merchant,secret};
 }
-async function post(path:"create"|"status",data:Record<string,string>){
+async function post(path:"create"|"status"|"cancel",data:Record<string,string>){
  const {merchant,secret}=credentials();
  const form=new URLSearchParams({merchant,secret,...data});
  const response=await fetch(`${BASE}/${path}`,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded","Accept":"application/x-www-form-urlencoded"},body:form,cache:"no-store",signal:AbortSignal.timeout(12000)});
@@ -30,6 +30,9 @@ export async function createComgatePayment(order:{orderNumber:string;priceMinor:
  const url=new URL(redirect);
  if(url.protocol!=="https:"||!(url.hostname==="payments.comgate.cz"||url.hostname.endsWith(".comgate.cz")))throw new Error("Untrusted payment URL from Comgate.");
  return {transId,redirect:url.toString()};
+}
+export async function cancelComgatePayment(transId:string){
+ await post("cancel",{transId});
 }
 export async function verifyComgatePayment(transId:string){
  if(!/^[a-zA-Z0-9-]{6,64}$/.test(transId))throw new Error("Invalid Comgate transaction ID.");
