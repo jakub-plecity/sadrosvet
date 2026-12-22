@@ -163,7 +163,7 @@ export function OrderDetailDialog({id,onClose,onStatusChanged}:{id:string|null;o
     <section className="admin-order-detail-card">
      <h3><ExternalLink size={19}/> Průběh objednávky</h3>
      <p className="admin-order-detail-help">Níže můžete změnit stav objednávky. Nabídka zobrazuje pouze následující povolené kroky.</p>
-     <OrderStatus key={order.id+":"+order.status} id={order.id} status={order.status as OrderState} onUpdated={status=>{setOrder(current=>current?{...current,status}:current);onStatusChanged();}}/>
+     <OrderStatus paymentMethod={order.payment_method} paymentStatus={order.payment_status} key={order.id+":"+order.status} id={order.id} status={order.status as OrderState} onUpdated={(status,payment)=>{setOrder(current=>current?{...current,status,payment_status:payment??current.payment_status}:current);onStatusChanged();}}/>
     </section>
    </div>}
   </DialogContent>

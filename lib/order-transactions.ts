@@ -6,8 +6,9 @@ import {quote} from "./checkout";
 type Row=Record<string,unknown>;
 type Client={query:(sql:string,params?:unknown[])=>Promise<{rows:Row[],rowCount:number|null}>;release:()=>void};
 export class OrderConflict extends Error {}
+export class SimilarOrder extends OrderConflict {}
 export class OrderUnavailable extends Error {}
-export async function createRealOrder(input:RealOrderInput,requestHash:string){
+export async function createRealOrder(input:RealOrderInput,requestHash:string,confirmSimilar=false){
  const client=await (getDatabase().pool as unknown as {connect:()=>Promise<Client>}).connect();
  let begun=false;
  try{
@@ -19,6 +20,17 @@ export async function createRealOrder(input:RealOrderInput,requestHash:string){
    if(prior.rows[0].request_hash!==requestHash)throw new OrderConflict("Toto ID objednávky už bylo použito s jinými údaji.");
    await client.query("COMMIT");begun=false;
    return {id:input.id,orderNumber:String(prior.rows[0].order_number),totalMinor:Number(prior.rows[0].total_minor),paymentMethod:String(prior.rows[0].payment_method),duplicate:true};
+  }
+  // Serialize recent-order checks across tabs and devices for this customer.
+  const email=input.contact.email.toLowerCase();
+  await client.query("SELECT pg_advisory_xact_lock(1,hashtext($1))",[email]);
+  if(!confirmSimilar){
+   const recent=await client.query(`SELECT 1 FROM customer_orders o
+    WHERE lower(o.customer_email)=$1 AND o.created_at>NOW()-INTERVAL '15 minutes'
+    AND o.status<>'cancelled' AND
+    (SELECT jsonb_object_agg(i.product_id,i.quantity) FROM customer_order_items i WHERE i.order_id=o.id)=$2::jsonb LIMIT 1`,
+    [email,JSON.stringify(Object.fromEntries(input.items.map(item=>[item.id,item.quantity])))]);
+   if(recent.rows.length)throw new SimilarOrder("Podobná objednávka již byla nedávno odeslána. Přejete si vytvořit další?");
   }
   // Lock products in a stable order to avoid deadlocks with overlapping carts.
   const ids=[...input.items.map(i=>i.id)].sort();
